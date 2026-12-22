@@ -2524,6 +2524,10 @@ ItemType.Carryable.HeavyFloatingLocker
 ItemType.Carryable.OxygenGenerator
 ItemType.Carryable.ScoutRay
 ItemType.Carryable.WorkLight
+ItemType.Custom
+ItemType.Custom.CustomBuildable
+ItemType.Custom.MessingAroundKit2
+ItemType.Custom.ReaperFun
 ItemType.Equippable
 ItemType.Equippable.Back
 ItemType.Equippable.Back.OxygenTank
@@ -3315,6 +3319,8 @@ SculpturalBase.BrushType.StackedRoom
 SculpturalBase.BrushType.Support
 SculpturalBase.BrushType.TadpoleDock
 SculpturalBase.BrushType.TadpoleDock.Blister
+SculpturalBase.BrushType.TPM_HalfRoundRoom
+SculpturalBase.BrushType.TPM_QuarterRoom
 SculpturalBase.BrushType.VehicleBay
 SculpturalBase.BrushType.VehicleDock
 SculpturalBase.BrushType.VehicleFabricator

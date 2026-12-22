@@ -8,6 +8,7 @@
 /.vscode
 /DerivedDataCache
 /Windows
+/.idea
 /Plugins/Alpakit/Intermediate
 /Plugins/FMODStudio/Content
 /Plugins/FMODStudio/Docs
@@ -29,3 +30,8 @@
 /Plugins/SN2ModLib/Content
 /Plugins/UE_MCP_Bridge/Saved
 /Plugins/UE_MCP_Bridge/Intermediate
+/Plugins/ModManager/Content
+/Plugins/ModManager/Saved
+/Plugins/ModManager/Helper
+/Plugins/Blueprinfd2a4c5e6617V16/Intermediate
+/Plugins/LocalCoopTesting/Content
