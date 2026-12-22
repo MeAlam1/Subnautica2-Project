@@ -37,6 +37,10 @@
 			"Enabled": true
 		},
 		{
+			"Name": "Meatload",
+			"Enabled": true
+		},
+		{
 			"Name": "AudioModulation",
 			"Enabled": true
 		},
@@ -689,10 +693,6 @@
 		},
 		{
 			"Name": "EnhancedInput",
-			"Enabled": true
-		},
-		{
-			"Name": "Meatload",
 			"Enabled": true
 		},
 		{
