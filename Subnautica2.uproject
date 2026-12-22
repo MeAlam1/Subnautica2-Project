@@ -1,6 +1,6 @@
 {
 	"FileVersion": 3,
-	"EngineAssociation": "",
+	"EngineAssociation": "{94DE6677-46CA-C152-EE81-E89B16827A68}",
 	"Category": "",
 	"Description": "",
 	"Modules": [
@@ -693,6 +693,14 @@
 		},
 		{
 			"Name": "Meatload",
+			"Enabled": true
+		},
+		{
+			"Name": "FabLauncher",
+			"Enabled": false
+		},
+		{
+			"Name": "BlueprintAssist",
 			"Enabled": true
 		}
 	]

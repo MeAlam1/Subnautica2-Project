@@ -2500,6 +2500,9 @@ ItemType.Carryable.OxygenGenerator
 ItemType.Carryable.ScoutRay
 ItemType.Carryable.WorkLight
 ItemType.Custom
+ItemType.Custom.CustomBuildable
+ItemType.Custom.MessingAroundKit2
+ItemType.Custom.ReaperFun
 ItemType.Custom.RGBSpotlight
 ItemType.Equippable
 ItemType.Equippable.Back
@@ -2703,6 +2706,7 @@ Notify
 Notify.HelpMe
 Notify.Severity
 Notify.Severity.Info
+Notify.Severity.Warning
 NotSuppressDamageVisuals
 Pawn
 Pawn.InTrigger
