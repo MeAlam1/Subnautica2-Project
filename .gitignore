@@ -1,0 +1,5 @@
+node_modules/
+dist/
+bin/
+# Holds the CurseForge API key
+windows/config.js

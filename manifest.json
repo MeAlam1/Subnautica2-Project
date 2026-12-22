@@ -1,0 +1,52 @@
+{
+  "manifest_version": 1,
+  "type": "WebApp",
+  "meta": {
+    "name": "SN2 Mod Manager",
+    "author": "MeAlam",
+    "version": "0.1.0",
+    "minimum-overwolf-version": "0.188.0",
+    "description": "Browse, install, configure and remove Subnautica 2 mods, on your desktop or inside the game.",
+    "dock_button_title": "SN2 Mods",
+    "icon": "icons/icon.png",
+    "icon_gray": "icons/icon_gray.png",
+    "launcher_icon": "icons/launcher.ico",
+    "window_icon": "icons/icon.png"
+  },
+  "permissions": ["Extensions", "FileSystem", "GameInfo", "Hotkeys", "Web"],
+  "data": {
+    "start_window": "background",
+    "windows": {
+      "background": { "file": "windows/background.html", "is_background_page": true },
+      "desktop": {
+        "file": "windows/app.html",
+        "desktop_only": true,
+        "native_window": true,
+        "resizable": true,
+        "size": { "width": 1212, "height": 699 },
+        "min_size": { "width": 800, "height": 500 }
+      },
+      "in_game": {
+        "file": "windows/app.html",
+        "in_game_only": true,
+        "resizable": true,
+        "transparent": true,
+        "focus_game_takeover": "ReleaseOnHidden",
+        "focus_game_takeover_release_hotkey": "toggle_app",
+        "size": { "width": 1000, "height": 640 },
+        "min_size": { "width": 800, "height": 500 }
+      }
+    },
+    "hotkeys": {
+      "toggle_app": { "title": "Show/hide the mod manager in game", "action-type": "custom", "default": "Ctrl+Shift+M" }
+    },
+    "extra-objects": {
+      "sn2-mod-plugin": { "file": "bin/SN2ModPlugin.dll", "class": "SN2.ModPlugin" }
+    },
+    "externally_connectable": { "matches": ["https://api.curseforge.com"] },
+    "game_targeting": { "type": "dedicated", "game_ids": [27936] },
+    "launch_events": [
+      { "event": "GameLaunch", "event_data": { "game_ids": [27936] }, "start_minimized": true }
+    ]
+  }
+}

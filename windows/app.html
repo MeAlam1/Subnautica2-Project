@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SN2 Mod Manager</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="titlebar">
+  <h1>SN2 Mod Manager</h1>
+  <nav>
+    <button data-page="installed">Installed</button>
+    <button data-page="browse">Browse</button>
+    <button data-page="configs">Configs</button>
+  </nav>
+  <button id="minimize" class="plain" aria-label="Minimize">&#x2013;</button>
+  <button id="close" class="plain" aria-label="Close">&#x2715;</button>
+</header>
+<p id="message" role="status"></p>
+<main>
+  <section id="installed" aria-label="Installed mods"><ul class="mods"></ul></section>
+  <section id="browse" aria-label="Browse mods" hidden>
+    <form id="search">
+      <input type="search" name="text" placeholder="Search mods" aria-label="Search mods">
+      <button>Search</button>
+    </form>
+    <ul class="mods"></ul>
+    <button id="more" hidden>Load more</button>
+  </section>
+  <section id="configs" aria-label="Mod configs" hidden></section>
+</main>
+<footer><span id="game"></span><button id="choose">Change folder</button></footer>
+<script src="app.js"></script>
+</body>
+</html>
