@@ -1,9 +1,9 @@
 {
 	"FileVersion": 3,
 	"Version": 1,
-	"VersionName": "0.0.1",
-	"FriendlyName": "Mod Manager",
-	"Description": "Curseforge Mod Manager in Subnautica 2",
+	"VersionName": "0.1.0",
+	"FriendlyName": "SN2 Mod Manager",
+	"Description": "Browse, manage and configure mods from the game's own menus.",
 	"Category": "MeAlam",
 	"CreatedBy": "MeAlam",
 	"CreatedByURL": "",

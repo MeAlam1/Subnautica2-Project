@@ -702,6 +702,10 @@
 		{
 			"Name": "BlueprintAssist",
 			"Enabled": true
+		},
+		{
+			"Name": "ModManager",
+			"Enabled": false
 		}
 	]
 }
