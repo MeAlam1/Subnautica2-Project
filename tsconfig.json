@@ -3,6 +3,5 @@
     "allowJs": true, "checkJs": true, "noEmit": true, "strict": true, "noImplicitAny": false, "useUnknownInCatchVariables": false,
     "target": "ES2022", "lib": ["ES2022", "DOM", "DOM.Iterable"], "types": ["@overwolf/types"]
   },
-  "include": ["windows/*.js"],
-  "exclude": ["windows/config.example.js"]
+  "include": ["windows/*.js"]
 }

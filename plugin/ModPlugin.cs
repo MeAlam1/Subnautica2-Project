@@ -4,11 +4,13 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
@@ -19,6 +21,9 @@ namespace SN2
     {
         const string SteamAppId = "1962700";
         const string GameProcess = "Subnautica2-Win64-Shipping";
+        static readonly string[] GameProcesses = { GameProcess, "Subnautica2EOS-Win64-Shipping", "Subnautica2-WinGDK-Shipping" };
+        internal static Func<bool> GameRunning = () => GameProcesses.Any(p => Process.GetProcessesByName(p).Length > 0);
+        const int KeepDeletedDays = 30;
         const string RecordFile = "mm_install.json"; // same record the old SN2ModHelper wrote, so its installs are recognised
         static readonly string[] AllowedHosts = { "edge.forgecdn.net", "mediafilez.forgecdn.net" };
         static readonly string[] PakExtensions = { ".pak", ".ucas", ".utoc", ".sig" };
@@ -41,20 +46,53 @@ namespace SN2
         public void ListMods(string game, Action<object> callback) { Run(callback, () => List(Game(game))); }
         public void Install(string game, string url, int modId, int fileId, string name, Action<object> callback)
         {
-            Run(callback, () => Download(Game(game), url, modId, fileId, name));
+            // Not under the lock: the game must still get answers during a long download.
+            Task.Run(() => callback(Envelope(() => { Download(Game(game), url, modId, fileId, name); return null; })));
         }
         public void SetEnabled(string game, string id, bool enabled, Action<object> callback)
         {
-            Run(callback, () => { Toggle(Game(game), id, enabled); return null; });
+            Run(callback, () => { QueueToggle(Game(game), id, enabled); return null; });
         }
         public void Uninstall(string game, string id, Action<object> callback)
         {
-            Run(callback, () => { Remove(Game(game), id); return null; });
+            Run(callback, () => { QueueDelete(Game(game), id); return null; });
+        }
+        public void ListWaiting(string game, Action<object> callback) { Run(callback, () => Waiting(Game(game))); }
+        public void Cancel(string game, string key, Action<object> callback)
+        {
+            Run(callback, () => { Unqueue(Game(game), key); return null; });
+        }
+        // With wait: gives a closing game up to a minute, because its files stay locked until it is gone.
+        public void Apply(string game, bool wait, Action<object> callback)
+        {
+            Task.Run(() => callback(Envelope(() => {
+                for (int i = 0; wait && i < 120 && GameRunning(); i++) Thread.Sleep(500);
+                lock (Gate) return ApplyChanges(Game(game));
+            })));
+        }
+        public void ListDeleted(string game, Action<object> callback) { Run(callback, () => Deleted(Game(game))); }
+        public void Restore(string game, string key, Action<object> callback)
+        {
+            Run(callback, () => { RestoreDeleted(Game(game), key); return null; });
         }
         public void ReadRequest(Action<object> callback) { Run(callback, TakeRequest); }
         public void WriteStatus(string json, Action<object> callback)
         {
             Run(callback, () => { WriteAtomic(Path.Combine(BridgeDir, "status.json"), json); return null; });
+        }
+        public void Play(string game, bool withoutMods, Action<object> callback)
+        {
+            // Not under the lock: starting can take a while.
+            Task.Run(() => callback(Envelope(() => { Launch(Game(game), withoutMods, 120000); return null; })));
+        }
+        // json: { modId: newest fileId }
+        public void SetUpdates(string game, string json, Action<object> callback)
+        {
+            Run(callback, () => { newest = new JavaScriptSerializer().Deserialize<Dictionary<string, int>>(json); Publish(Game(game)); return null; });
+        }
+        public void InstallMenu(string game, Action<object> callback)
+        {
+            Run(callback, () => { QueueMenu(Game(game), Path.Combine(Path.GetDirectoryName(typeof(ModPlugin).Assembly.Location), MenuMod + ".zip")); return null; });
         }
         public void ListConfigs(Action<object> callback) { Run(callback, Configs); }
         public void SaveConfig(string mod, string json, Action<object> callback)
@@ -119,11 +157,56 @@ namespace SN2
             string exe = running[0].MainModule.FileName;
             foreach (Process p in running)
                 if (!p.WaitForExit(60000)) throw new Exception("Subnautica 2 did not close.");
-            string launcher = Path.Combine(Path.GetDirectoryName(Game(exe)), "Subnautica2.exe");
+            string game = Game(exe);
+            lock (Gate) ApplyChanges(game);
+            string launcher = Path.Combine(Path.GetDirectoryName(game), "Subnautica2.exe");
             Process.Start(new ProcessStartInfo(launcher) { WorkingDirectory = Path.GetDirectoryName(launcher), UseShellExecute = true });
         }
 
+        internal static Action<string> StartGame = game => {
+            // Through Steam where possible: the exe would only ask Steam to start it again.
+            bool steam = game.IndexOf(@"\steamapps\", StringComparison.OrdinalIgnoreCase) >= 0;
+            string launcher = Path.Combine(Path.GetDirectoryName(game), "Subnautica2.exe");
+            if (!steam && !File.Exists(launcher)) throw new Exception("Start this version of the game from its own launcher.");
+            Process.Start(new ProcessStartInfo(steam ? "steam://rungameid/" + SteamAppId : launcher) { UseShellExecute = true });
+        };
+        static volatile bool starting; // the mods are off for a start without mods, but the game isn't there yet
+
+        // Without mods: every mod waits to be turned on again, so that happens when the game closes, even after a crash of the app.
+        internal static void Launch(string game, bool withoutMods, int timeout)
+        {
+            try
+            {
+                lock (Gate)
+                {
+                    if (starting || GameRunning()) throw new Exception("Subnautica 2 is already running.");
+                    ApplyChanges(game);
+                    if (withoutMods) { TurnOffUntilClosed(game); starting = true; }
+                }
+                StartGame(game);
+                if (withoutMods && !SpinWait.SpinUntil(() => { Thread.Sleep(100); return GameRunning(); }, timeout))
+                    throw new Exception("Subnautica 2 did not start, so your mods are turned on again.");
+                starting = false;
+            }
+            catch
+            {
+                starting = false;
+                lock (Gate) ApplyChanges(game);
+                throw;
+            }
+        }
+
+        static void TurnOffUntilClosed(string game)
+        {
+            if (Waiting(game).Count > 0) throw new Exception("Some changes are still waiting. Cancel them or try them again first.");
+            var mods = List(game).Where(m => (bool)m["enabled"] && !(bool)m["readOnly"]).ToArray();
+            foreach (var m in mods) Queue(game, "enable", (string)m["id"], (string)m["name"], (int)m["modId"], 0, "");
+            foreach (var m in mods) Toggle(game, (string)m["id"], false);
+        }
+
         // ---- Installed mods ----
+
+        static Dictionary<string, int> newest = new Dictionary<string, int>(); // modId -> newest file on CurseForge
 
         internal static List<Dictionary<string, object>> List(string game)
         {
@@ -156,9 +239,11 @@ namespace SN2
         {
             int modId = 0, fileId = 0;
             if (record != null) { int.TryParse(Text(record, "modId"), out modId); int.TryParse(Text(record, "fileId"), out fileId); }
+            int update;
+            if (modId == 0 || !newest.TryGetValue(modId.ToString(CultureInfo.InvariantCulture), out update) || update <= fileId) update = 0;
             return new Dictionary<string, object> {
                 { "id", type + "/" + file }, { "type", type }, { "name", name == "" ? file : name }, { "version", version },
-                { "enabled", enabled }, { "modId", modId }, { "fileId", fileId }, { "readOnly", type == "ue4ss" } };
+                { "enabled", enabled }, { "modId", modId }, { "fileId", fileId }, { "updateFileId", update }, { "readOnly", type == "ue4ss" } };
         }
 
         // UE4SS mods are only shown: UE4SS has its own switches (enabled.txt, mods.txt).
@@ -195,8 +280,204 @@ namespace SN2
             Parse(id, out type, out file);
             string root = new[] { true, false }.Select(e => Root(game, type, e)).FirstOrDefault(r => Exists(Path.Combine(r, file)));
             if (root == null) throw new Exception("This mod is no longer installed.");
-            // Move first: it fails as a whole when the game has a file open, where a delete would stop halfway.
-            WithStaging(game, staging => Move(root, staging, file));
+            var mod = Find(game, id);
+            string dir = Path.Combine(DeletedDir(game), DateTime.UtcNow.ToString(DeletedStamp, CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N"));
+            WriteAtomic(Path.Combine(dir, DeletedFile), new JavaScriptSerializer().Serialize(new {
+                id, name = mod == null ? file : mod["name"], enabled = root == Root(game, type, true) }));
+            try { Move(root, dir, file); }
+            catch
+            {
+                // Not recursive, so this can never take mod files with it.
+                try { File.Delete(Path.Combine(dir, DeletedFile)); Directory.Delete(dir); } catch { }
+                throw;
+            }
+        }
+
+        // ---- Deleted mods, kept for a while so a mistake can be undone ----
+
+        const string DeletedFile = "deleted.json", DeletedStamp = "yyyyMMddHHmmss";
+        static string DeletedDir(string game) { return Path.Combine(game, DisabledRoot, ".deleted"); }
+
+        static IEnumerable<string> DeletedDirs(string game)
+        {
+            string root = DeletedDir(game);
+            return Directory.Exists(root) ? Directory.GetDirectories(root).OrderByDescending(d => d) : Enumerable.Empty<string>();
+        }
+
+        internal static List<Dictionary<string, object>> Deleted(string game)
+        {
+            return DeletedDirs(game).Where(d => File.Exists(Path.Combine(d, DeletedFile))).Select(d => {
+                var info = ReadJson(Path.Combine(d, DeletedFile));
+                return new Dictionary<string, object> { { "key", Path.GetFileName(d) }, { "name", Text(info, "name") } };
+            }).ToList();
+        }
+
+        internal static void RestoreDeleted(string game, string key)
+        {
+            string dir = Path.Combine(DeletedDir(game), SafeName(key));
+            var info = ReadJson(Path.Combine(dir, DeletedFile));
+            string id = Text(info, "id"), type, file;
+            Parse(id, out type, out file);
+            if (Find(game, id) != null) throw new Exception("This mod is installed again already. Delete that copy first.");
+            Move(dir, Root(game, type, Text(info, "enabled") == "True"), file);
+            try { File.Delete(Path.Combine(dir, DeletedFile)); Directory.Delete(dir); } catch { }
+            Publish(game);
+        }
+
+        static void CleanUp(string game)
+        {
+            foreach (string dir in DeletedDirs(game))
+            {
+                DateTime deleted;
+                if (DateTime.TryParseExact(Path.GetFileName(dir).Split('-')[0], DeletedStamp, CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out deleted)
+                    && deleted < DateTime.UtcNow.AddDays(-KeepDeletedDays))
+                    try { Directory.Delete(dir, true); } catch { }
+            }
+            // Downloads left behind when the app was closed halfway. A day old, so never one that is still busy.
+            if (!Directory.Exists(WaitingDir(game))) return;
+            string[] used = Waiting(game).Select(c => Text(c, "zip")).ToArray();
+            foreach (string zip in Directory.GetFiles(WaitingDir(game), "*.zip"))
+                if (!used.Contains(Path.GetFileName(zip)) && File.GetLastWriteTimeUtc(zip) < DateTime.UtcNow.AddDays(-1))
+                    try { File.Delete(zip); } catch { }
+        }
+
+        // ---- Changes that wait until the game is closed ----
+        // Every change goes through here. They are saved on disk, so they survive closing the app.
+
+        static string WaitingDir(string game) { return Path.Combine(game, DisabledRoot, ".waiting"); }
+        static string WaitingFile(string game) { return Path.Combine(WaitingDir(game), "changes.json"); }
+
+        internal static List<Dictionary<string, object>> Waiting(string game)
+        {
+            if (!File.Exists(WaitingFile(game))) return new List<Dictionary<string, object>>();
+            return new JavaScriptSerializer().Deserialize<List<Dictionary<string, object>>>(File.ReadAllText(WaitingFile(game)));
+        }
+
+        static void SaveWaiting(string game, List<Dictionary<string, object>> changes)
+        {
+            WriteAtomic(WaitingFile(game), new JavaScriptSerializer().Serialize(changes));
+        }
+
+        // A new change replaces the one that was waiting for the same mod.
+        static void Queue(string game, string action, string key, string name, int modId, int fileId, string zip)
+        {
+            Unqueue(game, key);
+            var changes = Waiting(game);
+            changes.Add(new Dictionary<string, object> { { "key", key }, { "action", action }, { "name", name },
+                { "modId", modId }, { "fileId", fileId }, { "zip", zip }, { "error", "" } });
+            SaveWaiting(game, changes);
+            Publish(game);
+        }
+
+        internal static void Unqueue(string game, string key)
+        {
+            var changes = Waiting(game);
+            var change = changes.FirstOrDefault(c => Text(c, "key") == key);
+            if (change == null) return;
+            changes.Remove(change);
+            SaveWaiting(game, changes);
+            DeleteZip(game, change);
+            Publish(game);
+        }
+
+        static void DeleteZip(string game, Dictionary<string, object> change)
+        {
+            string zip = Text(change, "zip");
+            if (zip != "") try { File.Delete(Path.Combine(WaitingDir(game), SafeName(zip))); } catch { }
+        }
+
+        static Dictionary<string, object> Find(string game, string id)
+        {
+            return List(game).FirstOrDefault(m => ((string)m["id"]).Equals(id, StringComparison.OrdinalIgnoreCase));
+        }
+
+        static Dictionary<string, object> Changeable(string game, string id)
+        {
+            string type, file;
+            Parse(id, out type, out file);
+            var mod = Find(game, id);
+            if (mod == null) throw new Exception("This mod is no longer installed.");
+            return mod;
+        }
+
+        internal static void QueueToggle(string game, string id, bool enabled)
+        {
+            var mod = Changeable(game, id);
+            if ((bool)mod["enabled"] == enabled) Unqueue(game, (string)mod["id"]); // back to how it already is
+            else Queue(game, enabled ? "enable" : "disable", (string)mod["id"], (string)mod["name"], (int)mod["modId"], 0, "");
+        }
+
+        internal static void QueueDelete(string game, string id)
+        {
+            var mod = Changeable(game, id);
+            Queue(game, "delete", (string)mod["id"], (string)mod["name"], (int)mod["modId"], 0, "");
+        }
+
+        internal static void QueueInstall(string game, string zip, int modId, int fileId, string name)
+        {
+            Queue(game, "install", "install/" + modId, name, modId, fileId, Path.GetFileName(zip));
+        }
+
+        // The in-game menu comes with the app.
+        // shortcut: no update check for it, give it a real mod id once it is on CurseForge
+        const string MenuMod = "ModMenuSN2", OldMenuMod = "plugins/ModManager";
+        internal static void QueueMenu(string game, string source)
+        {
+            if (!File.Exists(source)) throw new Exception("This copy of the app does not contain the in-game menu.");
+            Directory.CreateDirectory(WaitingDir(game));
+            string zip = Path.Combine(WaitingDir(game), Guid.NewGuid().ToString("N") + ".zip");
+            File.Copy(source, zip);
+            QueueInstall(game, zip, 0, 0, "SN2 Mods Menu");
+            // Both change the same menus, so only one can be on.
+            if (Find(game, OldMenuMod) != null) QueueToggle(game, OldMenuMod, false);
+        }
+
+        internal static Dictionary<string, object> ApplyChanges(string game)
+        {
+            bool running = starting || GameRunning();
+            if (!running)
+            {
+                var changes = Waiting(game);
+                foreach (var change in changes.ToArray())
+                {
+                    try
+                    {
+                        ApplyChange(game, change);
+                        changes.Remove(change);
+                    }
+                    catch (Exception e) { change["error"] = e.Message; } // stays waiting: tried again next time
+                    SaveWaiting(game, changes);
+                    if (!changes.Contains(change)) DeleteZip(game, change);
+                }
+                CleanUp(game);
+            }
+            Publish(game);
+            return new Dictionary<string, object> { { "running", running }, { "waiting", Waiting(game) } };
+        }
+
+        static void ApplyChange(string game, Dictionary<string, object> change)
+        {
+            string action = Text(change, "action"), key = Text(change, "key");
+            if (action == "install")
+            {
+                string zip = Path.Combine(WaitingDir(game), SafeName(Text(change, "zip")));
+                WithStaging(game, staging => InstallZip(game, zip, staging, (int)change["modId"], (int)change["fileId"], Text(change, "name")));
+                return;
+            }
+            var mod = Find(game, key);
+            if (mod == null) return; // the player removed it by hand
+            if (action == "delete") Remove(game, key);
+            else if ((bool)mod["enabled"] != (action == "enable")) Toggle(game, key, action == "enable");
+        }
+
+        // What the mod menu in the game reads, because Blueprint can't look into folders.
+        static void Publish(string game)
+        {
+            string json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new {
+                protocol = 1, updated = DateTime.UtcNow.ToString("s", CultureInfo.InvariantCulture) + "Z", mods = List(game), waiting = Waiting(game) });
+            // The change itself worked, so a busy file here must not report it as failed.
+            try { WriteAtomic(Path.Combine(BridgeDir, "installed.json"), json); } catch (IOException) { }
         }
 
         static void Parse(string id, out string type, out string file)
@@ -242,26 +523,43 @@ namespace SN2
 
         // ---- Installing ----
 
-        static object Download(string game, string url, int modId, int fileId, string name)
+        static void Download(string game, string url, int modId, int fileId, string name)
         {
             Uri uri;
             if (!Uri.TryCreate((url ?? "").Replace(" ", "%20"), UriKind.Absolute, out uri) || uri.Scheme != "https"
                 || !AllowedHosts.Contains(uri.Host.ToLowerInvariant()) || !uri.AbsolutePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                 throw new Exception("Only .zip files from CurseForge can be installed.");
-            WithStaging(game, staging =>
+            Directory.CreateDirectory(WaitingDir(game));
+            string zip = Path.Combine(WaitingDir(game), Guid.NewGuid().ToString("N") + ".zip");
+            try
             {
-                string zip = Path.Combine(staging, "mod.zip");
                 ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                 using (var web = new WebClient()) web.DownloadFile(uri, zip);
-                InstallZip(game, zip, staging, modId, fileId, name);
-            });
-            return null;
+                // Now, not after the restart, so the player hears it while choosing.
+                using (ZipArchive archive = ZipFile.OpenRead(zip)) RequireSupported(archive.Entries.Select(e => e.FullName), name);
+                lock (Gate) QueueInstall(game, zip, modId, fileId, name);
+            }
+            catch
+            {
+                try { File.Delete(zip); } catch { }
+                throw;
+            }
+        }
+
+        static void RequireSupported(IEnumerable<string> files, string name)
+        {
+            string[] paths = files.Select(f => "/" + f.Replace('\\', '/')).ToArray();
+            if (paths.Any(f => f.EndsWith(".uplugin", StringComparison.OrdinalIgnoreCase))) return;
+            if (paths.Any(f => PakExtensions.Contains(Path.GetExtension(f).ToLowerInvariant()) && f.IndexOf("/LogicMods/", StringComparison.OrdinalIgnoreCase) >= 0)
+                || !paths.Any(f => f.EndsWith(".pak", StringComparison.OrdinalIgnoreCase)))
+                throw new Exception(name + " is not a plugin or pak mod (probably a UE4SS mod). Install it with the CurseForge app.");
         }
 
         internal static void InstallZip(string game, string zip, string staging, int modId, int fileId, string name)
         {
             string unpacked = Path.Combine(staging, "x");
             Extract(zip, unpacked);
+            RequireSupported(Directory.GetFiles(unpacked, "*", SearchOption.AllDirectories).Select(f => f.Substring(unpacked.Length)), name);
             string record = new JavaScriptSerializer().Serialize(new { name, modId, fileId });
 
             // Outermost .uplugin files only; one nested in another plugin belongs to that plugin.
@@ -281,9 +579,6 @@ namespace SN2
 
             string[] paks = Directory.GetFiles(unpacked, "*.*", SearchOption.AllDirectories)
                 .Where(f => PakExtensions.Contains(Path.GetExtension(f).ToLowerInvariant())).ToArray();
-            bool logicMod = paks.Any(f => f.IndexOf("\\LogicMods\\", StringComparison.OrdinalIgnoreCase) >= 0);
-            if (logicMod || !paks.Any(f => f.EndsWith(".pak", StringComparison.OrdinalIgnoreCase)))
-                throw new Exception(name + " is not a plugin or pak mod (probably a UE4SS mod). Install it with the CurseForge app.");
             string folder = Path.Combine(staging, "paks");
             Directory.CreateDirectory(folder);
             foreach (string f in paks) File.Move(f, Path.Combine(folder, Path.GetFileName(f)));
@@ -378,7 +673,7 @@ namespace SN2
         static string Text(Dictionary<string, object> d, string key)
         {
             object v;
-            return d.TryGetValue(key, out v) && v != null ? Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) : "";
+            return d.TryGetValue(key, out v) && v != null ? Convert.ToString(v, CultureInfo.InvariantCulture) : "";
         }
 
         static Dictionary<string, object> ReadJson(string file)
@@ -393,7 +688,13 @@ namespace SN2
             Directory.CreateDirectory(Path.GetDirectoryName(file));
             string temp = file + ".tmp";
             File.WriteAllText(temp, text);
-            if (File.Exists(file)) File.Replace(temp, file, null); else File.Move(temp, file);
+            for (int tries = 0; ; tries++)
+                try
+                {
+                    if (File.Exists(file)) File.Replace(temp, file, null); else File.Move(temp, file);
+                    return;
+                }
+                catch (IOException) { if (tries == 5) throw; Thread.Sleep(50); } // the game may be reading it right now
         }
     }
 }

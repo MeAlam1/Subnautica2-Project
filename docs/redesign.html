@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mod Manager redesign</title>
+<meta name="claude:search" content="Clickable prototype of a redesigned Subnautica 2 mod manager. Switch between having only the in-game mod, only the desktop app, or both, and see what the native in-game menu and the desktop window show. Underwater glass look. Also covers who does what and how changes are applied on restart.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&display=swap">
+<style>
+:root { color-scheme: dark; --deep: #04263a; --sea: #06506a; --glass: #0b2f45d9; --line: #4f9fb8; --ice: #8fe9ff; --ink: #f0fbff; --soft: #b5d6e2; --sun: #ff9a3d; }
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--deep); color: var(--ink); font: 16px/1.5 Rubik, "Segoe UI", sans-serif; overflow-x: clip; }
+.band { padding: clamp(24px, 4vw, 52px) max(5vw, 16px); }
+.band > * { max-width: 1240px; margin-inline: auto; }
+h1 { font-size: clamp(32px, 4.5vw, 46px); line-height: 1.05; margin-block: 0 10px; }
+h2 { font-size: 28px; line-height: 1.15; margin-block: 0 18px; }
+h3 { font-size: 19px; margin: 0; }
+p { margin: 0; max-width: 68ch; }
+button { font: inherit; font-weight: 500; color: var(--ink); min-height: 44px; padding: 8px 18px; border-radius: 22px; border: 1px solid var(--line); background: #0f4a66; cursor: pointer; }
+button:hover { background: #176485; }
+button.go { background: var(--ice); border-color: var(--ice); color: #03283a; }
+button.warn { border-color: #ff9d8f; color: #ffc4bb; background: transparent; }
+:focus-visible { outline: 3px solid var(--sun); outline-offset: 2px; }
+[aria-pressed=true] { background: var(--ice); border-color: var(--ice); color: #03283a; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.soft { color: var(--soft); }
+#controls { margin-block: 20px 12px; justify-content: space-between; }
+#says { min-height: 3em; margin-bottom: 16px; }
+
+/* The game */
+#stage { position: relative; border-radius: 20px; overflow: hidden; min-height: 600px; display: grid; }
+#stage.game { background: radial-gradient(ellipse at 65% -10%, #7fe3ea 0, #1a93a8 28%, transparent 62%), linear-gradient(#0b7d92, #04384f 75%, #0b2430); }
+#stage svg { position: absolute; inset: auto 0 0; width: 100%; height: 46%; }
+.menu { position: relative; padding: clamp(14px, 2.6vw, 32px); display: grid; grid-template-rows: auto 1fr auto; gap: 16px; }
+.menu > header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: center; }
+.menu h2 { margin: 0; }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 20px; align-items: start; }
+.list { display: grid; gap: 10px; }
+.mod { display: grid; grid-template-columns: 46px 1fr auto; gap: 12px; align-items: center; text-align: start; width: 100%; padding: 6px 16px 6px 6px; border-radius: 32px; background: var(--glass); }
+.mod i { width: 46px; height: 46px; border-radius: 50%; border: 2px solid var(--ice); background: radial-gradient(circle at 35% 30%, #3fb4d4, #0c4663 70%); }
+.mod[aria-pressed=true] { background: #1470a0; color: var(--ink); border-color: var(--sun); }
+.mod span { display: block; font-size: 14px; font-weight: 400; color: var(--soft); }
+.mod b { font-size: 14px; font-weight: 500; color: var(--sun); }
+.card { background: linear-gradient(#0a2636e6, #07406ae6); border: 1px solid var(--line); border-radius: 24px; padding: 22px; display: grid; gap: 14px; position: relative; }
+.card::before { content: ""; position: absolute; top: -1px; left: 38%; width: 24%; height: 4px; background: var(--ice); border-radius: 0 0 4px 4px; }
+.card h3 { color: var(--ice); font-size: 22px; }
+label { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 44px; }
+input { accent-color: var(--ice); }
+input[type=checkbox] { width: 24px; height: 24px; }
+.bar { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; background: #04202fe6; border: 1px solid var(--line); border-radius: 28px; padding: 8px 10px 8px 22px; min-height: 62px; }
+
+/* The desktop app */
+#stage.desk { background: #0a3247; border: 1px solid var(--line); }
+#stage.desk .mod, #stage.desk .card { background: #0d4059; }
+#stage.desk .mod[aria-pressed=true] { background: #1470a0; }
+.offer { background: var(--sun); color: #2b1400; border-radius: 18px; padding: 14px 18px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+.offer button { background: #2b1400; border-color: #2b1400; color: #fff; }
+
+.sea { background: var(--sea); }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: start; padding: 12px 14px 12px 0; border-bottom: 1px solid #ffffff2e; vertical-align: top; }
+thead th { color: var(--ice); }
+tbody th { font-weight: 500; }
+ol { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
+ol li { border-top: 4px solid var(--ice); padding-top: 12px; }
+ol li:nth-child(3) { border-color: var(--sun); }
+@media (max-width: 760px) {
+  .cols, ol { grid-template-columns: minmax(0, 1fr); }
+  thead { display: none; }
+  tr { display: grid; padding-block: 12px; border-bottom: 1px solid #ffffff2e; }
+  th, td { border: 0; padding: 2px 0; }
+  td::before { content: attr(data-l) ": "; color: var(--ice); }
+}
+</style>
+</head>
+<body>
+<section class="band">
+  <h1>One mod menu, inside the game</h1>
+  <p class="soft">The Unreal mod is the in-game screen. The app does the file work behind it, and is a full mod manager on the desktop. Pick what a player has installed, then click around.</p>
+  <div id="controls" class="row">
+    <div class="row" id="setups" role="group" aria-label="Installed by the player"></div>
+    <div class="row" id="views" role="group" aria-label="Screen"></div>
+  </div>
+  <p id="says" role="status"></p>
+  <div id="stage"></div>
+  <p class="soft" style="margin-top:12px">All mods shown are made-up samples.</p>
+</section>
+
+<section class="band sea">
+  <h2>Each half is useful alone</h2>
+  <table>
+    <thead><tr><th>Job</th><th>Only the mod</th><th>Only the app</th><th>Both</th></tr></thead>
+    <tbody id="jobs"></tbody>
+  </table>
+</section>
+
+<section class="band">
+  <h2>Changes wait for one restart</h2>
+  <ol>
+    <li><h3>Choose</h3><p>Install, update, turn off or delete as many mods as you like in the game menu.</p></li>
+    <li><h3>Prepare</h3><p>The app downloads everything to a waiting folder while you keep playing.</p></li>
+    <li><h3>Restart once</h3><p>Pressing “Restart and apply” closes the game. Mod files are locked until then, and new mods only load at start.</p></li>
+    <li><h3>Done</h3><p>The app moves the files, starts the game again, and the menu shows what changed. Quitting normally applies them too.</p></li>
+  </ol>
+</section>
+
+<script>
+{
+  const $ = s => document.querySelector(s);
+  const MODS = [
+    { id: "reef", name: "Reef Lights", by: "Sample Author", about: "Glowing coral near your base, with adjustable brightness.", has: true, update: true, settings: true },
+    { id: "fins", name: "Swift Fins", by: "Sample Author", about: "Tune how fast you swim.", has: true, settings: true },
+    { id: "clear", name: "Clear Water", by: "Sample Author", about: "Less haze at depth. A pak mod, so the game itself can't see it.", has: true, pak: true },
+    { id: "lock", name: "Tidy Lockers", by: "Sample Author", about: "Sorts locker contents by type." },
+    { id: "sonar", name: "Quiet Sonar", by: "Sample Author", about: "Softer sonar sounds." },
+  ];
+  const SETUPS = { mod: "Only the mod", app: "Only the app", both: "Both" };
+  const VIEWS = { game: "In game", desk: "Desktop app" };
+  const TABS = ["Installed", "Browse", "Settings"];
+  const SAYS = {
+    "mod game": "Browsing, mod details and settings all work without the app. Installing opens the mod's CurseForge page.",
+    "app game": "Without the mod, the game stays untouched: no floating window. The desktop app offers to add the in-game menu.",
+    "app desk": "A complete mod manager that never needs the mod. It also works when a broken mod stops the game from starting.",
+    "both game": "Same menu, now with working Install, Update, Turn off and Delete. The app has no window in the game.",
+    "both desk": "The desktop app sees the same mods and the same waiting changes as the game menu.",
+  };
+  const JOBS = [
+    ["Browse and search mods", "In game", "On desktop", "In game and desktop"],
+    ["Change mod settings", "In game, live", "On desktop, for mods whose settings it has seen", "In game and desktop"],
+    ["See installed mods", "Plugin mods only", "All types", "All types, also in game"],
+    ["See updates", "For mods that share their CurseForge ID", "For mods it installed", "In game and desktop"],
+    ["Install, update, turn off, delete", "Opens CurseForge", "One click", "One click, in game"],
+    ["Mod sets, to swap whole line-ups", "No", "On desktop", "On desktop"],
+    ["Start without mods, when the game breaks", "No", "On desktop", "On desktop"],
+  ];
+  let setup = "both", view = "game", tab = "Installed", sel = "reef", queue = {}, note = "";
+
+  const press = (group, key, label, on) => `<button data-${group}="${key}" aria-pressed="${on}">${label}</button>`;
+  const canManage = () => setup !== "mod";
+  const listed = () => MODS.filter(m => tab === "Browse" ? !m.has : m.has && (canManage() || !m.pak) && (tab !== "Settings" || m.settings));
+
+  function actions(m) {
+    if (queue[m.id]) return `<button data-do="undo">Undo “${queue[m.id]}”</button>`;
+    if (tab === "Settings") return "";
+    if (!canManage()) return m.has
+      ? (m.update ? `<button class="go" data-do="web">Get the update on CurseForge</button>` : "")
+      : `<button class="go" data-do="web">Get it on CurseForge</button><button data-do="app">Install from here with the app</button>`;
+    if (!m.has) return `<button class="go" data-do="Install">Install</button>`;
+    return `${m.update ? `<button class="go" data-do="Update">Update</button>` : ""}<button data-do="Turn off">Turn off</button><button class="warn" data-do="Delete">Delete</button>`;
+  }
+
+  function screen() {
+    const mods = listed();
+    const m = mods.find(x => x.id === sel) || mods[0];
+    const count = Object.keys(queue).length;
+    const desk = view === "desk";
+    const waiting = count
+      ? `<span>${count} change${count > 1 ? "s" : ""} waiting</span><button class="go" data-do="apply">${desk ? "Apply now" : "Restart and apply"}</button>`
+      : `<span class="soft">${canManage() ? "No changes waiting" : "Settings save by themselves"}</span>${desk ? `<div class="row"><button data-do="sets">Mod sets</button><button data-do="safe">Start without mods</button><button class="go" data-do="play">Play</button></div>` : `<button data-do="back">Back</button>`}`;
+    return `<div class="menu">
+      <header><h2>${desk ? "SN2 Mod Manager" : "Mods"}</h2><div class="row">${TABS.map(t => press("tab", t, t, t === tab)).join("")}</div></header>
+      <div>${desk && setup === "app" ? `<div class="offer" style="margin-bottom:16px"><span><b>Want this inside the game?</b> Add the free Mods menu mod.</span><button data-do="addmod">Add in-game menu</button></div>` : ""}
+      <div class="cols"><div class="list">${mods.map(x => `<button class="mod" data-mod="${x.id}" aria-pressed="${x === m}"><i></i><div>${x.name}<span>by ${x.by}</span></div><b>${queue[x.id] ? "Waiting" : x.update && tab === "Installed" ? "Update" : ""}</b></button>`).join("")}</div>
+      <div class="card"><h3>${m.name}</h3><p>${m.about}</p>
+        ${tab === "Settings" ? `<label>Turned on<input type="checkbox" id="on" checked></label><label>Strength<input type="range" id="strength" value="60"></label>` : ""}
+        <div class="row">${actions(m)}</div></div></div></div>
+      <div class="bar">${waiting}</div></div>`;
+  }
+
+  const REEF = `<svg viewBox="0 0 1200 300" preserveAspectRatio="none" aria-hidden="true"><path fill="#0a5468" d="M0 170Q180 70 360 160T760 130T1200 110V300H0Z"/><path fill="#073a4c" d="M0 230Q220 130 470 225T900 200T1200 175V300H0Z"/><path fill="none" stroke="#e8702a" stroke-width="13" stroke-linecap="round" d="M70 300Q60 210 30 180M80 300Q90 220 125 175M95 300Q130 240 170 225M1120 300Q1110 220 1075 190M1130 300Q1145 215 1175 170"/></svg>`;
+
+  function draw() {
+    if (setup === "mod") view = "game";
+    $("#setups").innerHTML = Object.entries(SETUPS).map(([k, l]) => press("setup", k, l, k === setup)).join("");
+    $("#views").innerHTML = setup === "mod" ? "" : Object.entries(VIEWS).map(([k, l]) => press("view", k, l, k === view)).join("");
+    $("#says").textContent = note || SAYS[`${setup} ${view}`];
+    const stage = $("#stage");
+    stage.className = view;
+    stage.innerHTML = setup === "app" && view === "game"
+      ? REEF + `<div class="menu" style="place-content:center;grid-template-rows:auto"><div class="card" style="max-width:440px"><h3>Nothing is added to the game</h3><p>Mods are managed on the desktop. One click there adds the Mods menu to the game.</p><div class="row"><button class="go" data-do="addmod">Add in-game menu</button></div></div></div>`
+      : (view === "game" ? REEF : "") + screen();
+  }
+
+  const DO = {
+    undo: () => { delete queue[current()]; },
+    web: () => { note = "Opens this mod's CurseForge page in the player's browser."; },
+    app: () => { note = "Explains the app once, with a link. The menu never nags about it again."; },
+    apply: () => { queue = {}; note = view === "game" ? "The game closes, the app applies every change, and the game starts again." : "Applied right away, because the game is closed."; },
+    addmod: () => { setup = "both"; view = "game"; note = "The app installed the Mods menu mod. The game now has its own menu."; },
+    sets: () => { note = "Save the current line-up as a set, such as “Co-op”, and switch between sets in one click."; },
+    safe: () => { note = "Starts the game once with every mod off, then puts them back. Useful after a game update."; },
+    play: () => { note = "Starts Subnautica 2 with the current mods."; },
+    back: () => { note = "Returns to the game's own menu."; },
+  };
+  const current = () => (listed().find(m => m.id === sel) || listed()[0]).id;
+
+  document.addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const d = b.dataset;
+    note = "";
+    if (d.setup) { setup = d.setup; queue = {}; if (setup === "app") view = "desk"; if (setup === "both") view = "game"; }
+    else if (d.view) view = d.view;
+    else if (d.tab) tab = d.tab;
+    else if (d.mod) sel = d.mod;
+    else if (DO[d.do]) DO[d.do]();
+    else queue[current()] = d.do;
+    const key = Object.entries(d)[0];
+    draw();
+    document.querySelector(`[data-${key[0]}="${key[1]}"]`)?.focus({ preventScroll: true });
+  });
+
+  const heads = ["Only the mod", "Only the app", "Both"];
+  $("#jobs").innerHTML = JOBS.map(([job, ...cells]) => `<tr><th scope="row">${job}</th>${cells.map((c, i) => `<td data-l="${heads[i]}">${c}</td>`).join("")}</tr>`).join("");
+  draw();
+}
+</script>
+</body>
+</html>

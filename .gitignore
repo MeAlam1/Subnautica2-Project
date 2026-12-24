@@ -1,5 +1,6 @@
 node_modules/
 dist/
 bin/
-# Holds the CurseForge API key
-windows/config.js
+# CurseForge API key for running the proxy locally
+proxy/.dev.vars
+.wrangler/

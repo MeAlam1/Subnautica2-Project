@@ -14,7 +14,8 @@ Invoke-Step 'Plugin self-check' { & .\dist\Test.exe }
 if (-not (Test-Path node_modules)) { Invoke-Step 'npm install' { npm install --no-audit --no-fund } }
 Invoke-Step 'JavaScript check' { npx tsc -p . }
 
-if (-not (Select-String -Quiet 'CURSEFORGE_API_KEY = "[^"]+"' windows\config.js)) { Write-Warning 'windows\config.js has no CurseForge API key: Browse and installing will not work.' }
+$menu = '..\Packaged\Mods\ModMenuSN2' # made by packaging the Unreal plugin
+if (Test-Path $menu) { Compress-Archive -Force -Path $menu -DestinationPath bin\ModMenuSN2.zip } else { Write-Warning "$menu not found: the app can't add the in-game menu." }
 Remove-Item "$dist\*.opk", "$dist\*.zip" -ErrorAction SilentlyContinue
 Compress-Archive -Path manifest.json, windows, icons, bin -DestinationPath "$dist\SN2ModManager.zip"
 Rename-Item "$dist\SN2ModManager.zip" SN2ModManager.opk
